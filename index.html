@@ -225,8 +225,15 @@ const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+Stri
 /* ---------- data layer (static: JSON snapshots built by scripts/build-data.mjs) ---------- */
 const DATA_REPO='https://raw.githubusercontent.com/bryangilliland/gex-map/data/';
 const DATA_BASE=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&!location.search.includes('remote')?'./data/':DATA_REPO;
-async function getFile(name){
-  const r=await fetch(DATA_BASE+name+'?t='+Math.floor(Date.now()/60000),{cache:'no-store'});
+const DATA_API='https://api.github.com/repos/bryangilliland/gex-map/contents/';
+const bust=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+async function getFile(name,force){
+  // Always bypass the browser/SW caches; unique query string on every request.
+  if(force&&DATA_BASE===DATA_REPO){ // GitHub contents API is cached ~60s vs ~5 min for raw.githubusercontent
+    try{const r=await fetch(DATA_API+name+'?ref=data&cb='+bust(),{cache:'no-store',headers:{Accept:'application/vnd.github.raw'}});
+      if(r.ok)return await r.json();}catch(e){}
+  }
+  const r=await fetch(DATA_BASE+name+'?cb='+bust(),{cache:'no-store'});
   if(!r.ok)throw new Error(r.status===404?'NF':'HTTP '+r.status);
   return r.json();
 }
@@ -240,9 +247,9 @@ function tradingDays(today,mins,exp){ // fractional trading days from now to exp
   let n=0;for(let d=addDays(today,1);d<=exp;d=addDays(d,1))if(isWk(d))n++;
   return Math.max(0.02,rem+n);
 }
-async function getGex(sym,until){
+async function getGex(sym,until,force){
   let f;
-  try{f=await getFile(sym+'.json');}
+  try{f=await getFile(sym+'.json',force);}
   catch(e){
     if(e.message==='NF'){let list='';try{list=(await getFile('meta.json')).symbols.join(', ');}catch(_){}
       throw new Error(`${sym} isn't in the data set${list?' (available: '+list+')':''}.`);}
@@ -268,6 +275,26 @@ async function getGex(sym,until){
     expirations:exps.map(x=>x.e),included:inc.map(x=>x.e),is_0dte:inc[0].e===now.date,oi_missing:oiTot===0,
     rows,em,intraday,candles:(src||[]).map(c=>({t:c[0],o:c[1],h:c[2],l:c[3],c:c[4]}))};
 }
+
+/* ---------- NYSE clock (America/New_York) ---------- */
+// Full-day closures and 1:00 PM ET early closes (NYSE published calendar, 2026-2028).
+const NYSE_CLOSED=new Set(['2026-01-01','2026-01-19','2026-02-16','2026-04-03','2026-05-25','2026-06-19','2026-07-03','2026-09-07','2026-11-26','2026-12-25',
+  '2027-01-01','2027-01-18','2027-02-15','2027-03-26','2027-05-31','2027-06-18','2027-07-05','2027-09-06','2027-11-25','2027-12-24',
+  '2028-01-17','2028-02-21','2028-04-14','2028-05-29','2028-06-19','2028-07-04','2028-09-04','2028-11-23','2028-12-25']);
+const NYSE_EARLY=new Set(['2026-11-27','2026-12-24','2027-11-26','2028-07-03','2028-11-24']);
+function marketClock(){
+  const n=etNow();const wd=isWk(n.date)&&!NYSE_CLOSED.has(n.date);
+  const close=NYSE_EARLY.has(n.date)?13*60:16*60;
+  if(!wd)return{open:false,reason:'closed'};
+  if(n.mins<9*60+30)return{open:false,reason:'pre'};
+  if(n.mins>=close)return{open:false,reason:'post'};
+  return{open:true,reason:'open'};
+}
+function fmtAge(min){min=Math.max(0,Math.round(min));if(min<60)return min+' min';const h=Math.floor(min/60),m=min%60;if(h<24)return h+'h'+(m?' '+m+'m':'');const d=Math.floor(h/24);return d+'d'+(h%24?' '+(h%24)+'h':'');}
+function fmtWhen(isoStr){const d=new Date(isoStr);const same=etDateOf(d)===etNow().date;
+  return same?d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):d.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});}
+const etDateFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
+function etDateOf(d){return etDateFmt.format(d);}
 
 /* ---------- timeframe ---------- */
 function untilParam(){
@@ -436,11 +463,18 @@ function render(){
   drawPrice();
 }
 function tick(){const s=$('statusTxt'),dot=$('dot');if(st.loading){s.textContent='Updating…';return;}if(!st.data){return;}
-  const ago=Math.round((Date.now()-st.last)/1000);const qAge=st.data.spot_time?(Date.now()-new Date(st.data.spot_time))/60000:0;
-  if(qAge>30){dot.className='dot stale';s.textContent='Market closed · last quote '+new Date(st.data.spot_time).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});}
-  else{const age=Math.round((Date.now()-new Date(st.data.fetched))/60000);const hm=new Date(st.data.fetched).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-    dot.className=age>35?'dot stale':'dot live';
-    s.textContent=`Delayed ~15m · snapshot ${hm} (${age<60?age+'m':Math.round(age/60)+'h'} old)`+(age>35?' · refresh is behind':'');}}
+  const mk=marketClock();
+  const snap=st.data.fetched||st.data.spot_time;
+  const age=snap?(Date.now()-new Date(snap))/60000:0;
+  const stale=age>30; // source is ~15 min delayed and snapshots are every ~10 min, so >30 min means the refresh is behind
+  if(mk.open){
+    if(stale){dot.className='dot stale';s.textContent=`Market open · data delayed, last update ${fmtAge(age)} ago (snapshot ${fmtWhen(snap)})`;}
+    else{dot.className='dot live';s.textContent=`Market open · delayed ~15m · updated ${fmtAge(age)} ago`;}
+  }else{
+    dot.className='dot stale';
+    const why=mk.reason==='pre'?'Market closed · opens 9:30 AM ET':'Market closed';
+    s.textContent=`${why} · last update ${snap?fmtWhen(snap):'—'}`;
+  }}
 let reqId=0;
 async function load(sym,force){
   sym=(sym||'').toUpperCase().trim();if(!sym)return;
@@ -449,7 +483,7 @@ async function load(sym,force){
   st.loading=true;tick();const my=++reqId;
   if(switching||!st.data){$('overlay').classList.add('on');$('overlay2').classList.add('on');}
   if(!st.data)['kSpot','kCall','kPut','kFlip','kNet','kEM'].forEach(i=>$(i).classList.add('skel'));
-  try{const j=await getGex(sym,untilParam());
+  try{const j=await getGex(sym,untilParam(),force);
     if(my!==reqId)return;
     st.data=j;st.last=Date.now();['kSpot','kCall','kPut','kFlip','kNet','kEM'].forEach(i=>$(i).classList.remove('skel'));render();
   }catch(e){if(my!==reqId)return;const b=$('banner');b.className='banner err';b.textContent=`Couldn't load ${sym}: ${e.message}`;}
@@ -492,7 +526,7 @@ function scanRender(){const d=sc.data,b=$('scanBody');if(!d)return;
   $('scanNote').textContent=`Strikes within 15% of spot · top 25`+(d.prior_date?` · ${md(d.today)} vs ${md(d.prior_date)}`:'')+(d.last_scan?` · last snapshot ${new Date(d.last_scan).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}`:'')+prog+(d.scan.err?` · some tickers failed (${d.scan.err})`:'');
 }
 async function scan(force){
-  try{const j=await getFile('scan.json');const u=untilParam();
+  try{const j=await getFile('scan.json',force);const u=untilParam();
     const rows=j.rows.filter(r=>u==='0dte'?r.exp===j.nearest[r.sym]:r.exp<=u);
     sc.data={watchlist:j.watchlist,rows,today:j.today,prior_date:j.prior_date,last_scan:j.last_scan,scan:{running:false,done:j.watchlist.length,total:j.watchlist.length,err:''}};
     scanRender();}
@@ -508,7 +542,7 @@ $('scanRefresh').onclick=()=>scan(true);
 setInterval(()=>{if(!document.hidden)scan();},5*60000);
 
 renderTF();renderChips();load('SPY');scan();
-if('serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}));
 </script>
 </body>
 </html>
