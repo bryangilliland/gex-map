@@ -45,7 +45,7 @@ form.search button{background:var(--accent);color:#06222e;border:0;font:600 13px
 .seg button.on{background:var(--panel2);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
 select,input[type=date]{background:var(--panel);color:var(--text);border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font:500 12px var(--mono);color-scheme:dark}
 .spacer{flex:1}
-.status{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
+.status{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted);font-size:12px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
 .dot.live{background:var(--pos);animation:pulse 2s infinite}
 .dot.stale{background:var(--warn)}
@@ -124,6 +124,24 @@ button{touch-action:manipulation}
 .foot{margin-top:16px;padding-top:12px;border-top:1px solid var(--line);color:var(--faint);font-size:11.5px;line-height:1.55}
 .foot b{color:var(--muted);font-weight:600}
 @media (max-width:560px){.app{padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}form.search input{font-size:16px}select,input[type=date]{font-size:16px}.chip,.seg button,.btn{padding:8px 11px}.status{width:100%}.status #refreshBtn{margin-left:auto}}
+
+.btn.cboe{border-color:rgba(79,179,217,.55);color:var(--accent)}
+.btn.cboe:disabled{opacity:.55;cursor:default}
+.cbmsg{flex-basis:100%;order:9;font-size:12px;color:var(--muted);text-align:right;line-height:1.4}
+.cbmsg.err{color:var(--neg)}.cbmsg.ok{color:var(--pos)}.cbmsg a{color:var(--accent)}
+.sheetbg{position:fixed;inset:0;background:rgba(4,7,11,.7);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:0}
+.sheetbg[hidden]{display:none}
+.sheet{background:var(--panel);border:1px solid var(--line2);border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));width:100%;max-width:520px;max-height:92vh;overflow:auto}
+@media (min-width:640px){.sheetbg{align-items:center;padding:20px}.sheet{border-radius:14px}}
+.sheet h3{margin:0 0 8px;font-size:16px;color:var(--text)}
+.steps{margin:10px 0 12px;padding-left:20px;color:var(--muted);font-size:13px;line-height:1.55}
+.steps a{color:var(--accent)}
+.tl{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+#tokInput{width:100%;font-size:16px;padding:10px}
+.sheetmsg{min-height:18px;font-size:12px;margin-top:6px;color:var(--neg)}
+.sheetbtns{display:flex;gap:8px;align-items:center;margin-top:8px}
+.btn.primary{background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:600}
+.btn.danger{color:var(--neg);border-color:rgba(239,90,111,.45)}
 </style>
 </head>
 <body>
@@ -141,7 +159,10 @@ button{touch-action:manipulation}
   </div>
   <div class="spacer"></div>
   <div class="status"><span class="dot" id="dot"></span><span id="statusTxt" data-testid="text-status">Loading…</span>
-  <button class="btn" id="refreshBtn" data-testid="button-refresh">Refresh</button></div>
+  <button class="btn" id="refreshBtn" data-testid="button-refresh" title="Reload the latest saved snapshot">Refresh</button>
+  <button class="btn cboe" id="cboeBtn" data-testid="button-refresh-cboe" title="Run the GitHub refresh to pull fresh data from Cboe">Refresh from Cboe</button>
+  <div class="cbmsg" id="cboeMsg" role="status" aria-live="polite" hidden></div>
+</div>
 </header>
 
 <section class="tf" aria-label="Timeframe">
@@ -206,6 +227,29 @@ button{touch-action:manipulation}
   <div class="scanwrap" id="scanBody" data-testid="table-oi-scanner"><div class="empty">Scanning…</div></div>
   <p class="note" id="scanNote" style="margin-top:8px"></p>
 </section>
+<div class="sheetbg" id="tokSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tokTitle">
+    <h3 id="tokTitle">Set up “Refresh from Cboe”</h3>
+    <p class="note">This button asks GitHub to run the refresh workflow in your repo, which pulls fresh data from Cboe. GitHub only allows that with a personal access token. The token is saved <b>only in this browser on this device</b> and is sent only to api.github.com.</p>
+    <ol class="steps">
+      <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub’s fine-grained token page</a> (sign in if asked).</li>
+      <li><b>Token name:</b> anything, e.g. <i>gex-map refresh</i>. <b>Expiration:</b> your choice (e.g. 90 days).</li>
+      <li><b>Resource owner:</b> bryangilliland.</li>
+      <li><b>Repository access:</b> “Only select repositories” → <b>gex-map</b>.</li>
+      <li><b>Repository permissions → Actions:</b> “Read and write”. Metadata: Read-only is added automatically. Leave everything else as is.</li>
+      <li>Tap <b>Generate token</b>, copy it, and paste it below.</li>
+    </ol>
+    <label class="tl" for="tokInput">Paste token</label>
+    <input id="tokInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+    <div class="sheetmsg" id="tokMsg" role="status"></div>
+    <div class="sheetbtns">
+      <button class="btn" id="tokCancel" type="button">Cancel</button>
+      <button class="btn danger" id="tokForget" type="button" hidden>Forget token</button>
+      <span class="spacer"></span>
+      <button class="btn primary" id="tokSave" type="button">Save &amp; refresh</button>
+    </div>
+  </div>
+</div>
 <footer class="foot"><b>NFA / not financial advice.</b> Delayed data: options and quotes come from Cboe delayed quotes (~15 min delay), captured on a schedule, so the snapshot time shown above is what you are looking at. GEX is a model estimate (calls count as positive and puts as negative dealer gamma); it is not a record of actual dealer positions. Open interest updates overnight. For education only.</footer>
 </div>
 
@@ -233,7 +277,9 @@ let apiBlockedUntil=0;
 async function getFile(name,force){
   if(DATA_BASE===DATA_REPO&&Date.now()>apiBlockedUntil){
     try{
-      const r=await fetch(DATA_API+name+'?ref=data&cb='+bust(),{cache:'no-store',headers:{Accept:'application/vnd.github.raw'}});
+      const tok=ghToken();
+      const hdrs={Accept:'application/vnd.github.raw'};if(tok)hdrs.Authorization='Bearer '+tok;
+      const r=await fetch(DATA_API+name+'?ref=data&cb='+bust(),{cache:'no-store',headers:hdrs});
       if(r.ok)return await r.json();
       if(r.status===403||r.status===429)apiBlockedUntil=Date.now()+10*60000; // rate limited: use fallback for a while
     }catch(e){}
@@ -545,6 +591,146 @@ $('scMin').onchange=e=>{sc.min=+e.target.value;scanRender();};
 $('scSym').onchange=e=>{sc.sym=e.target.value;scanRender();};
 $('scanRefresh').onclick=()=>scan(true);
 setInterval(()=>{if(!document.hidden)scan();},5*60000);
+
+
+/* ---------- Refresh from Cboe (GitHub workflow_dispatch) ---------- */
+const GH_REPO='bryangilliland/gex-map',GH_WF='refresh-data.yml',GH_API='https://api.github.com/repos/'+GH_REPO;
+const TOKEN_KEY='gex-map-gh-token';
+function ghToken(){try{return localStorage.getItem(TOKEN_KEY)||'';}catch(e){return '';}}
+function setGhToken(t){try{if(t)localStorage.setItem(TOKEN_KEY,t);else localStorage.removeItem(TOKEN_KEY);}catch(e){}}
+const cb={busy:false,lastDispatch:0,poll:null};
+const COOLDOWN=90*1000;
+function cbMsg(html,kind){const m=$('cboeMsg');m.hidden=!html;m.className='cbmsg'+(kind?' '+kind:'');m.innerHTML=html||'';}
+function cbBusy(on,label){cb.busy=on;const b=$('cboeBtn');b.disabled=on;b.textContent=on?(label||'Working…'):'Refresh from Cboe';}
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function ghFetch(path,opt){
+  const tok=ghToken();
+  const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+  if(tok)headers.Authorization='Bearer '+tok;
+  if(opt&&opt.body)headers['Content-Type']='application/json';
+  let r;
+  try{r=await fetch(GH_API+path,{...(opt||{}),headers,cache:'no-store'});}
+  catch(e){const err=new Error('Could not reach GitHub. Check your connection.');err.code='network';throw err;}
+  if(r.status===401){const err=new Error('GitHub rejected the token (401). It may be wrong, expired or revoked.');err.code='auth';throw err;}
+  if(r.status===403){
+    let msg='';try{msg=(await r.clone().json()).message||'';}catch(e){}
+    const err=new Error(/rate limit/i.test(msg)?'GitHub rate limit reached. Wait a few minutes and try again.':'GitHub refused (403). The token may lack “Actions: Read and write” on bryangilliland/gex-map, or be expired.');
+    err.code=/rate limit/i.test(msg)?'rate':'auth';throw err;}
+  if(r.status===404){const err=new Error('GitHub returned 404. The token probably isn’t granted access to bryangilliland/gex-map.');err.code='auth';throw err;}
+  return r;
+}
+async function listRuns(){
+  const r=await ghFetch('/actions/workflows/'+GH_WF+'/runs?per_page=8');
+  if(!r.ok)throw new Error('Could not read workflow runs (HTTP '+r.status+').');
+  return (await r.json()).workflow_runs||[];
+}
+const isActive=r=>r.status==='queued'||r.status==='in_progress'||r.status==='waiting'||r.status==='pending'||r.status==='requested';
+function runLink(r){return r&&r.html_url?` <a href="${esc(r.html_url)}" target="_blank" rel="noopener">View run</a>`:'';}
+
+/* token sheet */
+let sheetThen=null;
+function openSheet(then){
+  sheetThen=then||null;
+  const has=!!ghToken();
+  $('tokInput').value='';$('tokMsg').textContent='';
+  $('tokForget').hidden=!has;
+  $('tokSave').textContent=has?'Save & refresh':'Save & refresh';
+  $('tokSheet').hidden=false;
+  setTimeout(()=>$('tokInput').focus(),50);
+}
+function closeSheet(){$('tokSheet').hidden=true;sheetThen=null;}
+$('tokCancel').onclick=closeSheet;
+$('tokSheet').addEventListener('click',e=>{if(e.target===$('tokSheet'))closeSheet();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('tokSheet').hidden)closeSheet();});
+$('tokForget').onclick=()=>{setGhToken('');$('tokInput').value='';$('tokMsg').style.color='var(--pos)';$('tokMsg').textContent='Token removed from this device.';$('tokForget').hidden=true;cbMsg('');};
+$('tokSave').onclick=async()=>{
+  const t=$('tokInput').value.trim();const m=$('tokMsg');m.style.color='var(--neg)';
+  if(!t){m.textContent='Paste the token first.';return;}
+  if(!/^(github_pat_|ghp_)/.test(t)){m.textContent='That doesn’t look like a GitHub token (they start with github_pat_).';return;}
+  const prev=ghToken();setGhToken(t);
+  m.style.color='var(--muted)';m.textContent='Checking token…';
+  try{await listRuns();apiBlockedUntil=0;}
+  catch(e){setGhToken(prev);m.style.color='var(--neg)';m.textContent=e.message;return;}
+  const then=sheetThen;$('tokSheet').hidden=true;sheetThen=null;
+  if(then)then();
+};
+
+/* main button */
+$('cboeBtn').onclick=()=>{
+  if(cb.busy)return;
+  if(!ghToken()){openSheet(()=>refreshFromCboe());return;}
+  refreshFromCboe();
+};
+async function refreshFromCboe(){
+  if(cb.busy)return;
+  const since=Date.now()-cb.lastDispatch;
+  if(cb.lastDispatch&&since<COOLDOWN){cbMsg(`Please wait ${Math.ceil((COOLDOWN-since)/1000)}s before starting another refresh.`,'');return;}
+  cbBusy(true,'Checking…');cbMsg('Checking GitHub for a running refresh…');
+  try{
+    const runs=await listRuns();
+    const active=runs.find(isActive);
+    if(active){
+      cbMsg('A refresh is already in progress. Waiting for it to finish…'+runLink(active));
+      cbBusy(true,active.status==='queued'?'Queued…':'Running…');
+      return watchRun(active.id,Date.parse(active.created_at)||Date.now(),true);
+    }
+    cbBusy(true,'Starting…');cbMsg('Asking GitHub to start the refresh…');
+    const t0=Date.now();
+    const r=await ghFetch('/actions/workflows/'+GH_WF+'/dispatches',{method:'POST',body:JSON.stringify({ref:'main'})});
+    if(r.status!==204){
+      let msg='';try{msg=(await r.json()).message||'';}catch(e){}
+      throw new Error('GitHub did not start the refresh (HTTP '+r.status+(msg?': '+msg:'')+').');
+    }
+    cb.lastDispatch=Date.now();
+    cbBusy(true,'Queued…');cbMsg('Refresh requested. Waiting for GitHub to queue it…');
+    // find the new run (can take a few seconds to show up)
+    let run=null;
+    for(let i=0;i<12&&!run;i++){
+      await sleep(i<3?1500:3000);
+      const rs=await listRuns();
+      run=rs.find(x=>x.event==='workflow_dispatch'&&Date.parse(x.created_at)>=t0-60000)||null;
+    }
+    if(!run){cbBusy(false);cbMsg('GitHub accepted the request but no run showed up yet. Tap Refresh in a minute to check for new data.','err');return;}
+    watchRun(run.id,t0,false);
+  }catch(e){
+    cbBusy(false);
+    if(e.code==='auth'){cbMsg(esc(e.message)+' <a href="#" id="cbFix">Update token</a>','err');$('cbFix').onclick=ev=>{ev.preventDefault();openSheet(null);};}
+    else cbMsg(esc(e.message),'err');
+  }
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function watchRun(id,t0,joined){
+  const started=Date.now();let fails=0;
+  const step=async()=>{
+    let run;
+    try{const r=await ghFetch('/actions/runs/'+id);if(!r.ok)throw new Error('HTTP '+r.status);run=await r.json();fails=0;}
+    catch(e){
+      if(++fails>=4||e.code==='auth'){cbBusy(false);cbMsg(esc(e.message)+' Couldn’t track the run. Tap Refresh to see if new data arrived.','err');return;}
+      cb.poll=setTimeout(step,5000);return;
+    }
+    if(isActive(run)){
+      const q=run.status==='queued';
+      cbBusy(true,q?'Queued…':'Running…');
+      cbMsg((joined?'A refresh is already in progress · ':'')+(q?'Queued on GitHub…':'Running: pulling fresh data from Cboe…')+runLink(run));
+      if(Date.now()-started>8*60000){cbBusy(false);cbMsg('Still not finished after 8 minutes.'+runLink(run),'err');return;}
+      cb.poll=setTimeout(step,4000);return;
+    }
+    if(run.conclusion==='success'){
+      cbBusy(true,'Loading data…');
+      cbMsg('Refresh finished. Loading the new data…');
+      apiBlockedUntil=0;
+      await load(st.sym,true);await scan(true);
+      const snap=st.data&&(st.data.fetched||st.data.spot_time);
+      const fresh=snap&&t0?Date.parse(snap)>=t0-60000:true;
+      cbBusy(false);
+      cbMsg(fresh?`Refresh finished. Data updated ${snap?fmtWhen(snap):''}.`:`Refresh finished, but the latest data is still from ${snap?fmtWhen(snap):'?'}.`+runLink(run),fresh?'ok':'err');
+    }else{
+      cbBusy(false);
+      const c=run.conclusion||'failed';cbMsg(`Refresh ${c==='failure'?'failed':esc(c)}.`+runLink(run),'err');
+    }
+  };
+  step();
+}
 
 renderTF();renderChips();load('SPY');scan();
 if('serviceWorker' in navigator&&location.protocol==='https:')window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}));
