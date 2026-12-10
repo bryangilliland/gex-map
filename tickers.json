@@ -1,0 +1,4 @@
+{
+  "indexes": ["SPX", "NDX"],
+  "symbols": ["SPY", "QQQ", "SPX", "IWM", "NVDA", "TSLA", "AAPL", "MSFT", "AMZN", "META", "AMD", "GOOGL", "NDX"]
+}
