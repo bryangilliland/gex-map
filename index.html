@@ -227,11 +227,16 @@ const DATA_REPO='https://raw.githubusercontent.com/bryangilliland/gex-map/data/'
 const DATA_BASE=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&!location.search.includes('remote')?'./data/':DATA_REPO;
 const DATA_API='https://api.github.com/repos/bryangilliland/gex-map/contents/';
 const bust=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+// Data is read from GitHub's contents API first (CDN cache ~60s). raw.githubusercontent.com is only a
+// fallback: its CDN caches a branch URL for ~5 min and ignores query strings, so it can lag behind.
+let apiBlockedUntil=0;
 async function getFile(name,force){
-  // Always bypass the browser/SW caches; unique query string on every request.
-  if(force&&DATA_BASE===DATA_REPO){ // GitHub contents API is cached ~60s vs ~5 min for raw.githubusercontent
-    try{const r=await fetch(DATA_API+name+'?ref=data&cb='+bust(),{cache:'no-store',headers:{Accept:'application/vnd.github.raw'}});
-      if(r.ok)return await r.json();}catch(e){}
+  if(DATA_BASE===DATA_REPO&&Date.now()>apiBlockedUntil){
+    try{
+      const r=await fetch(DATA_API+name+'?ref=data&cb='+bust(),{cache:'no-store',headers:{Accept:'application/vnd.github.raw'}});
+      if(r.ok)return await r.json();
+      if(r.status===403||r.status===429)apiBlockedUntil=Date.now()+10*60000; // rate limited: use fallback for a while
+    }catch(e){}
   }
   const r=await fetch(DATA_BASE+name+'?cb='+bust(),{cache:'no-store'});
   if(!r.ok)throw new Error(r.status===404?'NF':'HTTP '+r.status);
