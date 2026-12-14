@@ -94,7 +94,7 @@ for (const sym of cfg.symbols) {
       if (k >= slo && k <= shi && exp <= scanHorizon && (oi > 0 || vol > 0)) {
         const key = `${exp}|${cp}${k}`;
         if (oi > 0) oiToday[sym][key] = oi;
-        if (k >= spot * 0.85 && k <= spot * 1.15) scanRows.push({ sym, k, exp, type: cp === 'C' ? 'call' : 'put', oi, vol, mid: r2(mid) });
+        if (k >= spot * 0.85 && k <= spot * 1.15) scanRows.push({ sym, k, exp, type: cp === 'C' ? 'call' : 'put', oi, vol, mid: r2(mid), bid: r2(bid), ask: r2(ask), last: r2(o.last_trade_price || 0) });
       }
     }
     const exps = Object.keys(ex).sort();

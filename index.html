@@ -142,6 +142,14 @@ button{touch-action:manipulation}
 .sheetbtns{display:flex;gap:8px;align-items:center;margin-top:8px}
 .btn.primary{background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:600}
 .btn.danger{color:var(--neg);border-color:rgba(239,90,111,.45)}
+
+td.ba{white-space:nowrap}
+.ba{white-space:nowrap;font-size:12px}
+.ba2{font-weight:400;margin-top:2px;white-space:nowrap;font-size:11px;color:var(--muted)}
+.ba2 .tag.side{margin-left:3px}
+.faint{color:var(--faint)}
+.tag.side{font-size:10px;padding:1px 5px;margin-left:2px}
+.tag.m{background:var(--panel2);color:var(--muted)}
 </style>
 </head>
 <body>
@@ -551,6 +559,22 @@ let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(draw
 
 /* ---------- OI scanner (all tickers) ---------- */
 const sc={dir:'all',type:'all',rank:'chg',min:1000,sym:'',data:null,poll:null};
+function baCell(r){ // bid / ask + side tag from last trade vs bid/ask
+  if(r.bid==null||r.ask==null)return '<span class="faint">—</span>';
+  const b=+r.bid||0,a=+r.ask||0,l=r.last==null?0:+r.last;
+  let side='';
+  if(l>0&&a>0&&b>0&&a>=b){
+    const tol=Math.max(0.01,(a-b)*0.25); // "near" = within a quarter of the spread (at least 1 cent)
+    const nearAsk=l>=a-tol,nearBid=l<=b+tol;
+    if(nearAsk&&nearBid)side=Math.abs(l-a)<=Math.abs(l-b)?'Ask':'Bid';
+    else if(nearAsk)side='Ask';
+    else if(nearBid)side='Bid';
+    else side='Mid';
+  }else if(l>0&&a>0&&b<=0){side=l>=a?'Ask':'';}
+  else if(l>0&&b>0&&a<=0){side=l<=b?'Bid':'';}
+  const cls=side==='Ask'?'p':side==='Bid'?'n':'m';
+  return `<span class="ba num">${b>0?b.toFixed(2):'—'}<span class="faint"> / </span>${a>0?a.toFixed(2):'—'}</span>`+(side?` <span class="tag side ${cls}" title="Last trade ${l.toFixed(2)} · Ask = at/near ask (likely bought), Bid = at/near bid (likely sold)">${side}</span>`:'');
+}
 function scanRender(){const d=sc.data,b=$('scanBody');if(!d)return;
   if($('scSym').options.length<2)$('scSym').innerHTML='<option value="">All tickers</option>'+d.watchlist.map(s=>`<option>${s}</option>`).join('');
   $('scSym').value=sc.sym;
@@ -562,14 +586,14 @@ function scanRender(){const d=sc.data,b=$('scanBody');if(!d)return;
     rows=rows.sort((a,b)=>b.oi-a.oi).slice(0,25);
     b.innerHTML=`<div class="empty">Baseline saved for ${md(d.today)} across ${d.watchlist.length} tickers. No free feed publishes prior-day open interest, so day-over-day changes start with the next trading day's snapshot. Largest open interest right now:</div>`+
     (rows.length?`<table><thead><tr><th>Ticker</th><th>Contract</th><th>Expiry</th><th>Type</th><th>Open interest</th><th>Volume today</th><th>Mid</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr data-s="${r.sym}"><td><b>${r.sym}</b></td><td class="num">${fk(r.k)}</td><td class="num">${ex(r.exp)}</td><td>${ty(r.type)}</td><td class="num">${r.oi.toLocaleString()}</td><td class="num">${r.vol.toLocaleString()}</td><td class="num">${(r.mid||0).toFixed(2)}</td></tr>`).join('')+`</tbody></table>`:'<div class="empty">Snapshot in progress…</div>');
+    rows.map(r=>`<tr data-s="${r.sym}"><td><b>${r.sym}</b></td><td class="num">${fk(r.k)}<div class="ba2">${baCell(r)}</div></td><td class="num">${ex(r.exp)}</td><td>${ty(r.type)}</td><td class="num">${r.oi.toLocaleString()}</td><td class="num">${r.vol.toLocaleString()}</td><td class="num">${(r.mid||0).toFixed(2)}</td></tr>`).join('')+`</tbody></table>`:'<div class="empty">Snapshot in progress…</div>');
   }else{
     rows=rows.filter(r=>Math.abs(r.chg)>=sc.min&&(sc.dir==='all'||(sc.dir==='up'?r.chg>0:r.chg<0)));
     const key=sc.rank==='chg'?(r=>Math.abs(r.chg)):sc.rank==='pct'?(r=>r.pct==null?1e9:Math.abs(r.pct)):(r=>r.notional);
     rows=rows.sort((a,b)=>key(b)-key(a)).slice(0,25);
     if(!rows.length)b.innerHTML='<div class="empty">No OI changes match these filters.</div>';
     else b.innerHTML=`<table><thead><tr><th>Ticker</th><th>Contract</th><th>Expiry</th><th>Type</th><th>Prev OI</th><th>OI now</th><th class="${sc.rank==='chg'?'rk':''}">Δ OI</th><th class="${sc.rank==='pct'?'rk':''}">Δ %</th><th class="${sc.rank==='notional'?'rk':''}">Notional</th><th>Volume</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr data-s="${r.sym}"><td><b>${r.sym}</b></td><td class="num">${fk(r.k)}</td><td class="num">${ex(r.exp)}</td><td>${ty(r.type)}</td><td class="num">${r.prev==null?'—':r.prev.toLocaleString()}</td><td class="num">${r.oi.toLocaleString()}</td><td class="num ${r.chg>=0?'pos':'neg'}">${r.chg>=0?'+':''}${r.chg.toLocaleString()}</td><td class="num ${r.chg>=0?'pos':'neg'}">${r.pct==null?'new':(r.pct>=0?'+':'')+r.pct.toFixed(1)+'%'}</td><td class="num">${fmtM(r.notional)}</td><td class="num">${r.vol.toLocaleString()}</td></tr>`).join('')+`</tbody></table>`;
+    rows.map(r=>`<tr data-s="${r.sym}"><td><b>${r.sym}</b></td><td class="num">${fk(r.k)}<div class="ba2">${baCell(r)}</div></td><td class="num">${ex(r.exp)}</td><td>${ty(r.type)}</td><td class="num">${r.prev==null?'—':r.prev.toLocaleString()}</td><td class="num">${r.oi.toLocaleString()}</td><td class="num ${r.chg>=0?'pos':'neg'}">${r.chg>=0?'+':''}${r.chg.toLocaleString()}</td><td class="num ${r.chg>=0?'pos':'neg'}">${r.pct==null?'new':(r.pct>=0?'+':'')+r.pct.toFixed(1)+'%'}</td><td class="num">${fmtM(r.notional)}</td><td class="num">${r.vol.toLocaleString()}</td></tr>`).join('')+`</tbody></table>`;
   }
   b.querySelectorAll('tbody tr').forEach(tr=>tr.onclick=()=>{load(tr.dataset.s);window.scrollTo({top:0,behavior:'smooth'});});
   const u=untilParam();
@@ -676,21 +700,35 @@ async function refreshFromCboe(){
     }
     cbBusy(true,'Starting…');cbMsg('Asking GitHub to start the refresh…');
     const t0=Date.now();
-    const r=await ghFetch('/actions/workflows/'+GH_WF+'/dispatches',{method:'POST',body:JSON.stringify({ref:'main'})});
-    if(r.status!==204){
+    const before=new Set(runs.map(x=>x.id));
+    const r=await ghFetch('/actions/workflows/'+GH_WF+'/dispatches',{method:'POST',body:JSON.stringify({ref:'main',return_run_details:true})});
+    if(r.status!==204&&r.status!==200){
       let msg='';try{msg=(await r.json()).message||'';}catch(e){}
       throw new Error('GitHub did not start the refresh (HTTP '+r.status+(msg?': '+msg:'')+').');
     }
     cb.lastDispatch=Date.now();
-    cbBusy(true,'Queued…');cbMsg('Refresh requested. Waiting for GitHub to queue it…');
-    // find the new run (can take a few seconds to show up)
+    let runId=null;
+    if(r.status===200){try{const j=await r.json();runId=j&&j.workflow_run_id?j.workflow_run_id:null;}catch(e){}}
+    cbBusy(true,'Queued…');cbMsg('Refresh requested. Waiting for GitHub to start it…');
+    if(runId){watchRun(runId,t0,false);return;}
+    // No run id returned: look for a run that wasn't in the list before the request.
+    // GitHub can take a while to create it, so keep checking for up to ~3 minutes.
     let run=null;
-    for(let i=0;i<12&&!run;i++){
-      await sleep(i<3?1500:3000);
-      const rs=await listRuns();
-      run=rs.find(x=>x.event==='workflow_dispatch'&&Date.parse(x.created_at)>=t0-60000)||null;
+    for(let i=0;i<84&&!run;i++){ // ~7 minutes: GitHub has created dispatched runs several minutes late
+      await sleep(i<4?2000:5000);
+      let rs;try{rs=await listRuns();}catch(e){continue;}
+      run=rs.find(x=>!before.has(x.id))||null;
+      if(!run&&i===11)cbMsg('Refresh requested. GitHub hasn’t shown the run yet, still checking…');
     }
-    if(!run){cbBusy(false);cbMsg('GitHub accepted the request but no run showed up yet. Tap Refresh in a minute to check for new data.','err');return;}
+    if(!run){
+      cbBusy(false);
+      await load(st.sym,true);await scan(true);
+      const snap=st.data&&(st.data.fetched||st.data.spot_time);
+      const updated=snap&&Date.parse(snap)>=t0-60000;
+      if(updated)cbMsg(`New data arrived (${fmtWhen(snap)}).`,'ok');
+      else cbMsg('GitHub accepted the refresh request but hasn’t created a run. The data is unchanged. Wait a minute, then tap “Refresh from Cboe” again.','err');
+      return;
+    }
     watchRun(run.id,t0,false);
   }catch(e){
     cbBusy(false);
